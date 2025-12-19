@@ -1,0 +1,1632 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>아스트로 (ASTRO)</title>
+    <style>
+        body {
+            background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 우주 느낌의 배경 장식 */
+        body::before {
+            content: "";
+            position: absolute;
+            width: 2px; height: 2px;
+            background: white;
+            box-shadow: 10vw 20vh 1px #fff, 50vw 10vh 1px #fff, 80vw 40vh 1px #fff, 20vw 70vh 1px #fff, 70vw 80vh 1px #fff;
+            border-radius: 50%;
+            opacity: 0.5;
+            z-index: -1;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            letter-spacing: 5px;
+            margin-bottom: 5px;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+        }
+
+        #score {
+            font-size: 20px;
+            margin-bottom: 10px;
+            color: #fff;
+        }
+
+        canvas {
+            border: 2px solid #00d4ff;
+            background-color: rgba(0, 0, 0, 0.8);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+            height: 55vh;
+        }
+
+        .controls {
+            margin-top: 15px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 85%;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 18px 0;
+            touch-action: manipulation;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active {
+            background: rgba(0, 212, 255, 0.4);
+            transform: scale(0.95);
+        }
+
+        .btn-rotate { grid-column: 2; border-color: #00d4ff; color: #00d4ff; }
+        .btn-left { grid-column: 1; }
+        .btn-down { grid-column: 2; }
+        .btn-right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="title">ASTRO</div>
+        <div id="score">SCORE: 0</div>
+        <canvas id="tetris" width="240" height="400"></canvas>
+        
+        <div class="controls">
+            <button class="btn btn-rotate" id="rotate">↻</button>
+            <button class="btn btn-left" id="left">◀</button>
+            <button class="btn btn-down" id="down">▼</button>
+            <button class="btn btn-right" id="right">▶</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        context.scale(20, 20);
+
+        // 네온 우주 색상 팔레트
+        const colors = [
+            null,
+            '#FF2E63', // T
+            '#08D9D6', // I
+            '#252A34', // (unused)
+            '#EAEAEA', // S
+            '#FF2E63', // Z
+            '#00ADB5', // L
+            '#FFD700', // O
+            '#00D4FF', // J
+        ];
+
+        function createPiece(type) {
+            if (type === 'I') return [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]];
+            if (type === 'L') return [[0, 6, 0], [0, 6, 0], [0, 6, 6]];
+            if (type === 'J') return [[0, 8, 0], [0, 8, 0], [8, 8, 0]];
+            if (type === 'O') return [[7, 7], [7, 7]];
+            if (type === 'Z') return [[5, 5, 0], [0, 5, 5], [0, 0, 0]];
+            if (type === 'S') return [[0, 4, 4], [4, 4, 0], [0, 0, 0]];
+            if (type === 'T') return [[0, 1, 0], [1, 1, 1], [0, 0, 0]];
+        }
+
+        function draw() {
+            context.fillStyle = '#000';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 0.9, 0.9); // 블록 사이 간격
+                    }
+                });
+            });
+        }
+
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+                }
+            }
+            return false;
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) continue outer;
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+                player.score += rowCount * 10;
+                rowCount *= 2;
+            }
+            scoreElement.innerText = `SCORE: ${player.score}`;
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) arena[y + player.pos.y][x + player.pos.x] = value;
+                });
+            });
+        }
+
+        function rotate(matrix) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+            }
+            matrix.forEach(row => row.reverse());
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) player.pos.x -= dir;
+        }
+
+        function playerRotate() {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -1);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            if (collide(arena, player)) {
+                arena.forEach(row => row.fill(0));
+                player.score = 0;
+                scoreElement.innerText = `SCORE: 0`;
+            }
+        }
+
+        const arena = Array.from({length: 20}, () => Array(12).fill(0));
+        const player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+
+        function update(time = 0) {
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) playerDrop();
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        // 터치 및 클릭 이벤트
+        const handleControl = (id, action) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); action(); });
+            el.addEventListener('click', (e) => { action(); });
+        };
+
+        handleControl('left', () => playerMove(-1));
+        handleControl('right', () => playerMove(1));
+        handleControl('down', () => playerDrop());
+        handleControl('rotate', () => playerRotate());
+
+        playerReset();
+        update();
+    </script>
+</body>
+</html>
